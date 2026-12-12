@@ -9,6 +9,8 @@ readonly BINARY_NAME="zhtw-mcp"
 readonly RELEASE_BIN="$REPO_ROOT/target/release/$BINARY_NAME"
 readonly S2T_DATA="$REPO_ROOT/src/engine/s2t_data.rs"
 readonly OPENCC_DIR="$REPO_ROOT/data/opencc"
+readonly S2T_STAMP="$OPENCC_DIR/.tables-generated"
+readonly CARGO_TOML="$REPO_ROOT/Cargo.toml"
 readonly GEN_SCRIPT="$REPO_ROOT/scripts/gen-s2t-tables.py"
 readonly CHECK_SCRIPT="$REPO_ROOT/scripts/check-ruleset.py"
 readonly MAX_SIZE_BYTES=$((20 * 1024 * 1024))
@@ -18,7 +20,7 @@ usage() {
 Usage: ./build.sh [target] [--yes]
 
 Targets:
-  all          Generate s2t_data.rs if needed, then build the release binary.
+  all          Generate s2t_data.rs if missing or stale, then build the release binary.
   clean        Remove Cargo build artifacts.
   distclean    Clean and remove generated S2T/OpenCC data.
   check        Run tests, Clippy, formatting checks, and ruleset linting.
@@ -57,8 +59,13 @@ get_python() {
     fi
 }
 
+# Mirrors the Makefile's $(S2T_STAMP) rule: the generator rewrites s2t_data.rs
+# only when the tables change, so its mtime cannot tell whether the generator
+# ran; the stamp records that instead.
 ensure_s2t_data() {
-    if [[ -f "$S2T_DATA" && ! "$GEN_SCRIPT" -nt "$S2T_DATA" ]]; then
+    if [[ -f "$S2T_DATA" && -f "$S2T_STAMP" \
+        && ! "$GEN_SCRIPT" -nt "$S2T_STAMP" \
+        && ! "$CARGO_TOML" -nt "$S2T_STAMP" ]]; then
         return
     fi
 
@@ -66,6 +73,8 @@ ensure_s2t_data() {
     "$(get_python)" "$GEN_SCRIPT"
     require_command rustfmt
     rustfmt "$S2T_DATA"
+    mkdir -p -- "$OPENCC_DIR"
+    touch -- "$S2T_STAMP"
 }
 
 invoke_all() {

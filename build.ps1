@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Mirrors the targets of `make`:
-        all          Generate s2t_data.rs (if missing) and `cargo build --release`.
+        all          Generate s2t_data.rs (if missing or stale) and `cargo build --release`.
         clean        `cargo clean`.
         distclean    clean + remove generated s2t_data.rs and data/opencc/.
         check        cargo test, cargo clippy -D warnings, cargo fmt --check,
@@ -54,6 +54,8 @@ $BinaryExe    = "$BinaryName.exe"
 $ReleaseBin   = Join-Path $RepoRoot "target\release\$BinaryExe"
 $S2TData      = Join-Path $RepoRoot "src\engine\s2t_data.rs"
 $OpenCCDir    = Join-Path $RepoRoot "data\opencc"
+$S2TStamp     = Join-Path $OpenCCDir ".tables-generated"
+$CargoToml    = Join-Path $RepoRoot "Cargo.toml"
 $GenScript    = Join-Path $RepoRoot "scripts\gen-s2t-tables.py"
 $CheckScript  = Join-Path $RepoRoot "scripts\check-ruleset.py"
 $MaxSizeBytes = 20 * 1024 * 1024  # 20 MiB
@@ -81,11 +83,31 @@ function Get-Python {
     throw "Python is required but was not found on PATH."
 }
 
+# Mirrors the Makefile's $(S2T_STAMP) rule: regenerate when s2t_data.rs or the
+# stamp is missing, or when the generator or Cargo.toml (which pins the OpenCC
+# commit) is newer than the stamp.  The generator rewrites s2t_data.rs only when
+# the tables change, so its own mtime cannot tell whether the generator ran.
+function Test-S2TDataStale {
+    if (-not (Test-Path $S2TData))  { return $true }
+    if (-not (Test-Path $S2TStamp)) { return $true }
+    $stampTime = (Get-Item $S2TStamp).LastWriteTimeUtc
+    foreach ($dep in @($GenScript, $CargoToml)) {
+        if ((Get-Item $dep).LastWriteTimeUtc -gt $stampTime) { return $true }
+    }
+    return $false
+}
+
 function Ensure-S2TData {
-    if (Test-Path $S2TData) { return }
+    if (-not (Test-S2TDataStale)) { return }
     Write-Info "Generating $S2TData"
     Invoke-Native (Get-Python) @($GenScript)
     Invoke-Native "rustfmt" @($S2TData)
+    New-Item -ItemType Directory -Force -Path $OpenCCDir | Out-Null
+    if (Test-Path $S2TStamp) {
+        (Get-Item $S2TStamp).LastWriteTimeUtc = [DateTime]::UtcNow
+    } else {
+        New-Item -ItemType File -Path $S2TStamp | Out-Null
+    }
 }
 
 function Get-InstallDir {

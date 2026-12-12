@@ -13,8 +13,22 @@ if (-not (Get-Command wasm-pack -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
-$S2TData = Join-Path $RepoRoot "src\engine\s2t_data.rs"
-if (-not (Test-Path $S2TData)) {
+$S2TData   = Join-Path $RepoRoot "src\engine\s2t_data.rs"
+$OpenCCDir = Join-Path $RepoRoot "data\opencc"
+$S2TStamp  = Join-Path $OpenCCDir ".tables-generated"
+$GenScript = Join-Path $RepoRoot "scripts\gen-s2t-tables.py"
+$CargoToml = Join-Path $RepoRoot "Cargo.toml"
+
+# Mirrors the Makefile's $(S2T_STAMP) rule: regenerate when s2t_data.rs or the
+# stamp is missing, or when the generator or Cargo.toml is newer than the stamp.
+$stale = -not (Test-Path $S2TData) -or -not (Test-Path $S2TStamp)
+if (-not $stale) {
+    $stampTime = (Get-Item $S2TStamp).LastWriteTimeUtc
+    $stale = ((Get-Item $GenScript).LastWriteTimeUtc -gt $stampTime) -or
+             ((Get-Item $CargoToml).LastWriteTimeUtc -gt $stampTime)
+}
+
+if ($stale) {
     $python = Get-Command python -ErrorAction SilentlyContinue
     if (-not $python) {
         $python = Get-Command python3 -ErrorAction SilentlyContinue
@@ -23,9 +37,16 @@ if (-not (Test-Path $S2TData)) {
         Write-Error "Python is required to generate $S2TData. Install Python 3 and re-run."
         exit 1
     }
-    & $python.Source (Join-Path $RepoRoot "scripts\gen-s2t-tables.py")
+    & $python.Source $GenScript
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & rustfmt $S2TData
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    New-Item -ItemType Directory -Force -Path $OpenCCDir | Out-Null
+    if (Test-Path $S2TStamp) {
+        (Get-Item $S2TStamp).LastWriteTimeUtc = [DateTime]::UtcNow
+    } else {
+        New-Item -ItemType File -Path $S2TStamp | Out-Null
+    }
 }
 
 $wasmTargets = (& rustup target list --installed) -split "`r?`n"
